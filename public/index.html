@@ -107,6 +107,86 @@
     .refresh-btn:hover {
       background: rgba(255, 255, 255, 0.2);
     }
+    .section-title {
+      font-size: 1.5rem;
+      margin-top: 3rem;
+      margin-bottom: 1.5rem;
+      color: #fff;
+    }
+    .portfolio {
+      margin-top: 1rem;
+      width: 100%;
+      max-width: 800px;
+    }
+    .account-summary {
+      display: flex;
+      gap: 1.5rem;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin-bottom: 1.5rem;
+    }
+    .account-card {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 12px;
+      padding: 1rem 1.5rem;
+      min-width: 150px;
+    }
+    .account-label {
+      font-size: 0.75rem;
+      color: #666;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+    .account-value {
+      font-size: 1.25rem;
+      font-weight: 600;
+      color: #4ecdc4;
+      margin-top: 0.25rem;
+    }
+    .positions-table {
+      width: 100%;
+      border-collapse: collapse;
+      background: rgba(255, 255, 255, 0.03);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .positions-table th,
+    .positions-table td {
+      padding: 1rem;
+      text-align: left;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    }
+    .positions-table th {
+      background: rgba(255, 255, 255, 0.05);
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: #888;
+    }
+    .positions-table td {
+      font-size: 0.9rem;
+    }
+    .ticker {
+      font-weight: 600;
+      color: #fff;
+    }
+    .positive {
+      color: #4ecdc4;
+    }
+    .negative {
+      color: #ff6b6b;
+    }
+    .no-positions {
+      color: #666;
+      padding: 2rem;
+      text-align: center;
+    }
+    .api-notice {
+      color: #666;
+      font-size: 0.875rem;
+      margin-top: 1rem;
+    }
   </style>
 </head>
 <body>
@@ -131,7 +211,28 @@
     </div>
 
     <p class="updated" id="updated"></p>
-    <button class="refresh-btn" onclick="fetchPrices()">Refresh</button>
+    <button class="refresh-btn" onclick="refreshAll()">Refresh</button>
+
+    <h2 class="section-title">Trading 212 Portfolio</h2>
+    <div class="portfolio">
+      <div class="account-summary" id="account-summary"></div>
+      <table class="positions-table">
+        <thead>
+          <tr>
+            <th>Ticker</th>
+            <th>Quantity</th>
+            <th>Avg Price</th>
+            <th>Current</th>
+            <th>P&L</th>
+            <th>Return</th>
+          </tr>
+        </thead>
+        <tbody id="positions-body">
+          <tr><td colspan="6" class="no-positions">Loading...</td></tr>
+        </tbody>
+      </table>
+      <p class="api-notice" id="portfolio-notice"></p>
+    </div>
   </div>
 
   <script>
@@ -167,8 +268,91 @@
       }
     }
 
-    fetchPrices();
-    setInterval(fetchPrices, 60000);
+    async function fetchAccount() {
+      const summaryEl = document.getElementById('account-summary');
+      try {
+        const res = await fetch('/api/account');
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+
+        summaryEl.innerHTML = `
+          <div class="account-card">
+            <div class="account-label">Free Cash</div>
+            <div class="account-value">$${data.free?.toFixed(2) || '0.00'}</div>
+          </div>
+          <div class="account-card">
+            <div class="account-label">Invested</div>
+            <div class="account-value">$${data.invested?.toFixed(2) || '0.00'}</div>
+          </div>
+          <div class="account-card">
+            <div class="account-label">Total</div>
+            <div class="account-value">$${data.total?.toFixed(2) || '0.00'}</div>
+          </div>
+          <div class="account-card">
+            <div class="account-label">P&L</div>
+            <div class="account-value ${data.ppl >= 0 ? 'positive' : 'negative'}">
+              ${data.ppl >= 0 ? '+' : ''}$${data.ppl?.toFixed(2) || '0.00'}
+            </div>
+          </div>
+        `;
+      } catch (err) {
+        summaryEl.innerHTML = '';
+      }
+    }
+
+    async function fetchPortfolio() {
+      const tbody = document.getElementById('positions-body');
+      const notice = document.getElementById('portfolio-notice');
+
+      try {
+        const res = await fetch('/api/portfolio');
+        const positions = await res.json();
+
+        if (positions.error) {
+          tbody.innerHTML = `<tr><td colspan="6" class="no-positions">${positions.error}</td></tr>`;
+          notice.textContent = 'Set T212_API_KEY environment variable to connect';
+          return;
+        }
+
+        if (!positions.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="no-positions">No open positions</td></tr>';
+          notice.textContent = '';
+          return;
+        }
+
+        tbody.innerHTML = positions.map(p => {
+          const ppl = p.ppl || 0;
+          const pplPct = p.currentPrice && p.averagePrice
+            ? ((p.currentPrice - p.averagePrice) / p.averagePrice * 100)
+            : 0;
+          const pplClass = ppl >= 0 ? 'positive' : 'negative';
+
+          return `
+            <tr>
+              <td class="ticker">${p.ticker}</td>
+              <td>${p.quantity?.toFixed(4)}</td>
+              <td>$${p.averagePrice?.toFixed(2)}</td>
+              <td>$${p.currentPrice?.toFixed(2)}</td>
+              <td class="${pplClass}">${ppl >= 0 ? '+' : ''}$${ppl.toFixed(2)}</td>
+              <td class="${pplClass}">${pplPct >= 0 ? '+' : ''}${pplPct.toFixed(2)}%</td>
+            </tr>
+          `;
+        }).join('');
+        notice.textContent = '';
+      } catch (err) {
+        tbody.innerHTML = '<tr><td colspan="6" class="no-positions">Failed to load portfolio</td></tr>';
+        notice.textContent = '';
+      }
+    }
+
+    function refreshAll() {
+      fetchPrices();
+      fetchAccount();
+      fetchPortfolio();
+    }
+
+    refreshAll();
+    setInterval(refreshAll, 60000);
   </script>
 </body>
 </html>
